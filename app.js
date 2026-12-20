@@ -1,11 +1,14 @@
 /* =========================================================
-   FUEL — Main Application Logic (Offline-First PWA)
+   FUEL v2 — Main Application Logic (Offline-First PWA)
+   Features: Meal Timeline, Live Countdown, Notifications,
+   Light/Dark/System Theme, Skip-Meal Logic, Fast SW Updates
    ========================================================= */
 
 (function () {
   'use strict';
 
   const STORAGE_KEY = 'fuel_app_state_v1';
+  const NOTIF_LOG_KEY = 'fuel_notif_sent_v2';
   const DB_NAME = 'fuel_images_db';
   const DB_STORE = 'meal_photos';
 
@@ -137,6 +140,10 @@
       .replace(/'/g, '&#39;');
   }
 
+  function pad2(n) {
+    return String(Math.floor(n)).padStart(2, '0');
+  }
+
   function formatKr(num) {
     const val = Number(num) || 0;
     return val.toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' kr.';
@@ -147,16 +154,103 @@
     return map[new Date().getDay()] || 'wed';
   }
 
+  function getTodayDateKey() {
+    const d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+
+  function getNowHHMM() {
+    const d = new Date();
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+
+  function getNowTotalSeconds() {
+    const d = new Date();
+    return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
+  }
+
+  function parseHHMM(str) {
+    if (!str || typeof str !== 'string') return null;
+    const m = str.match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+    return h * 60 + min;
+  }
+
+  function formatMinutesAsHHMM(totalMin) {
+    const wrapped = ((Math.round(totalMin) % 1440) + 1440) % 1440;
+    const h = Math.floor(wrapped / 60);
+    const m = wrapped % 60;
+    return pad2(h) + ':' + pad2(m);
+  }
+
+  function formatIntervalLabel(hours) {
+    const h = Number(hours) || 4;
+    if (Number.isInteger(h)) return h + 't';
+    const whole = Math.floor(h);
+    const mins = Math.round((h - whole) * 60);
+    return whole > 0 ? whole + 't ' + mins + 'm' : mins + 'm';
+  }
+
+  function formatCountdown(diffSec) {
+    const abs = Math.abs(Math.round(diffSec));
+    const h = Math.floor(abs / 3600);
+    const m = Math.floor((abs % 3600) / 60);
+    const s = abs % 60;
+    if (h >= 1) {
+      return h + 't ' + pad2(m) + 'm';
+    }
+    if (m >= 1) {
+      return m + 'm ' + pad2(s) + 's';
+    }
+    return s + 's';
+  }
+
   let toastTimer = null;
   function showToast(msg) {
     const el = document.getElementById('toast');
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
   }
 
-  /* ---------- App State ---------- */
+  /* ---------- App State & Seamless v1 -> v2 Migration ---------- */
+  function migrateState(raw) {
+    const defaults = clone(window.FUEL_DEFAULTS);
+    if (!raw || !raw.meals || !raw.schedule || !raw.pantry || !raw.shopping) {
+      return defaults;
+    }
+    raw.settings = Object.assign({}, defaults.settings, raw.settings || {});
+    if (!raw.dayTimelines || typeof raw.dayTimelines !== 'object') {
+      raw.dayTimelines = {};
+    }
+    if (!Array.isArray(raw.days) || raw.days.length !== 7) {
+      raw.days = defaults.days;
+    }
+    Object.keys(raw.schedule).forEach((d) => {
+      if (!Array.isArray(raw.schedule[d])) raw.schedule[d] = [];
+      raw.schedule[d].forEach((entry) => {
+        if (!entry.status) {
+          entry.status = entry.eaten ? 'eaten' : 'pending';
+        }
+      });
+    });
+    return raw;
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        return migrateState(JSON.parse(raw));
+      }
+    } catch (e) {}
+    return clone(window.FUEL_DEFAULTS);
+  }
+
   let state = loadState();
   let ui = {
     tab: 'plan',
@@ -166,21 +260,12 @@
     pantryFilter: 'Alle',
     pantrySearch: '',
     quickPhotoMealId: null,
-    deferredInstallPrompt: null
+    deferredInstallPrompt: null,
+    waitingWorker: null,
+    swReg: null,
+    notifTimers: [],
+    liveClockTimer: null
   };
-
-  function loadState() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.meals && parsed.schedule && parsed.pantry && parsed.shopping) {
-          return parsed;
-        }
-      }
-    } catch (e) {}
-    return clone(window.FUEL_DEFAULTS);
-  }
 
   function saveState() {
     try {
@@ -188,6 +273,403 @@
     } catch (e) {
       showToast('Kunne ikke gemme lokalt');
     }
+  }
+
+  /* ---------- Theme Engine (System / Light / Dark) ---------- */
+  const systemDarkMQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function resolveTheme(pref) {
+    if (pref === 'light') return 'light';
+    if (pref === 'dark') return 'dark';
+    return systemDarkMQ && systemDarkMQ.matches ? 'dark' : 'light';
+  }
+
+  function updateThemeButtonIcon() {
+    const btn = document.getElementById('btn-cycle-theme');
+    if (!btn) return;
+    const pref = state.settings.theme || 'system';
+    const resolved = resolveTheme(pref);
+    let svg = '';
+    if (pref === 'system') {
+      // Half sun/moon auto icon
+      svg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" opacity="0.28"/></svg>';
+      btn.title = 'Tema: System (' + (resolved === 'dark' ? 'Mørk' : 'Lys') + ')';
+    } else if (pref === 'light') {
+      svg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+      btn.title = 'Tema: Lys';
+    } else {
+      svg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+      btn.title = 'Tema: Mørk';
+    }
+    btn.innerHTML = svg;
+  }
+
+  function applyTheme() {
+    const pref = state.settings.theme || 'system';
+    const resolved = resolveTheme(pref);
+    document.documentElement.dataset.theme = resolved;
+    const meta = document.getElementById('meta-theme-color');
+    if (meta) {
+      meta.setAttribute('content', resolved === 'dark' ? '#09090B' : '#F4F5F7');
+    }
+    updateThemeButtonIcon();
+  }
+
+  function cycleTheme() {
+    const order = ['system', 'light', 'dark'];
+    const cur = state.settings.theme || 'system';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    state.settings.theme = next;
+    saveState();
+    applyTheme();
+    const names = { system: 'System-tema (auto)', light: 'Light mode', dark: 'Dark mode' };
+    showToast(names[next]);
+  }
+
+  if (systemDarkMQ && systemDarkMQ.addEventListener) {
+    systemDarkMQ.addEventListener('change', () => {
+      if ((state.settings.theme || 'system') === 'system') {
+        applyTheme();
+      }
+    });
+  }
+
+  /* ---------- Timeline & Countdown Engine ---------- */
+  function getIntervalMinutes() {
+    const hrs = Number(state.settings.mealIntervalHours);
+    return Math.round((hrs > 0 ? hrs : 4) * 60);
+  }
+
+  function getDayStartMinutes(dayId) {
+    return parseHHMM(state.dayTimelines[dayId]);
+  }
+
+  function anchorDayTimelineIfNeeded(dayId, entryIndex) {
+    if (getDayStartMinutes(dayId) !== null) return;
+    const nowMin = Math.floor(getNowTotalSeconds() / 60);
+    const intervalMin = getIntervalMinutes();
+    const computedStart = Math.max(0, nowMin - entryIndex * intervalMin);
+    state.dayTimelines[dayId] = formatMinutesAsHHMM(computedStart);
+  }
+
+  function getTimelineSlots(dayId) {
+    const entries = state.schedule[dayId] || [];
+    const startMin = getDayStartMinutes(dayId);
+    const intervalMin = getIntervalMinutes();
+    return entries.map((entry, idx) => {
+      const targetMin = startMin !== null ? startMin + idx * intervalMin : null;
+      return {
+        entry,
+        idx,
+        meal: getMeal(entry.mealId),
+        targetMin,
+        timeLabel: targetMin !== null ? formatMinutesAsHHMM(targetMin) : null
+      };
+    });
+  }
+
+  function computeNextMealProgress(dayId) {
+    const slots = getTimelineSlots(dayId);
+    const startMin = getDayStartMinutes(dayId);
+    const intervalMin = getIntervalMinutes();
+    const nextSlot = slots.find((s) => !s.entry.eaten && s.meal) || null;
+
+    if (startMin === null || !nextSlot) {
+      return { active: false, startMin, intervalMin, slots, nextSlot };
+    }
+
+    const nowSec = getNowTotalSeconds();
+    const targetSec = nextSlot.targetMin * 60;
+    const prevMin = nextSlot.idx > 0 ? slots[nextSlot.idx - 1].targetMin : nextSlot.targetMin - intervalMin;
+    const prevSec = prevMin * 60;
+    const spanSec = Math.max(60, targetSec - prevSec);
+    const diffSec = targetSec - nowSec;
+    const elapsedRatio = Math.max(0, Math.min(1, (nowSec - prevSec) / spanSec));
+    const pct = Math.round(elapsedRatio * 100);
+
+    let stateMode = 'waiting'; // 'waiting' | 'soon' | 'due' | 'overdue'
+    if (diffSec <= -60) {
+      stateMode = 'overdue';
+    } else if (diffSec <= 0) {
+      stateMode = 'due';
+    } else if (diffSec <= 15 * 60) {
+      stateMode = 'soon';
+    }
+
+    return {
+      active: true,
+      startMin,
+      intervalMin,
+      slots,
+      nextSlot,
+      prevTimeLabel: formatMinutesAsHHMM(prevMin),
+      nextTimeLabel: nextSlot.timeLabel,
+      diffSec,
+      pct,
+      stateMode
+    };
+  }
+
+  /* ---------- Notifications Engine ---------- */
+  function getSentNotifLog() {
+    try {
+      const raw = localStorage.getItem(NOTIF_LOG_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.date === getTodayDateKey() && parsed.sent) {
+          return parsed;
+        }
+      }
+    } catch (e) {}
+    return { date: getTodayDateKey(), sent: {} };
+  }
+
+  function markNotifSent(key) {
+    const log = getSentNotifLog();
+    log.sent[key] = true;
+    try {
+      localStorage.setItem(NOTIF_LOG_KEY, JSON.stringify(log));
+    } catch (e) {}
+  }
+
+  function wasNotifSent(key) {
+    return Boolean(getSentNotifLog().sent[key]);
+  }
+
+  async function fireBrowserNotification(title, body, tag) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+    const opts = {
+      body: body,
+      icon: './icon-192.png',
+      badge: './icon-192.png',
+      tag: tag || 'fuel-meal',
+      renotify: true,
+      vibrate: [140, 60, 140]
+    };
+    try {
+      if (navigator.serviceWorker) {
+        const reg = await navigator.serviceWorker.ready;
+        if (reg && reg.showNotification) {
+          await reg.showNotification(title, opts);
+          return true;
+        }
+      }
+    } catch (e) {}
+    try {
+      new Notification(title, opts);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function clearScheduledNotifTimers() {
+    ui.notifTimers.forEach((t) => clearTimeout(t));
+    ui.notifTimers = [];
+  }
+
+  function checkAndFireDueNotifications() {
+    if (!state.settings.notificationsEnabled) return;
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+
+    const todayId = getTodayDayId();
+    const startMin = getDayStartMinutes(todayId);
+    if (startMin === null) return;
+
+    const beforeMin = Number(state.settings.notifyBeforeMin) || 0;
+    const nowSec = getNowTotalSeconds();
+    const slots = getTimelineSlots(todayId);
+
+    slots.forEach((slot) => {
+      if (slot.entry.eaten || !slot.meal || slot.targetMin === null) return;
+      const fireSec = (slot.targetMin - beforeMin) * 60;
+      const key = slot.entry.uid + '@' + slot.targetMin + '-' + beforeMin;
+
+      // Fire if we are within 0..10 minutes after the target notification moment
+      if (nowSec >= fireSec && nowSec <= fireSec + 600 && !wasNotifSent(key)) {
+        markNotifSent(key);
+        const title = beforeMin > 0
+          ? 'Om ' + beforeMin + ' min: ' + slot.meal.name
+          : 'Spisetid (' + slot.timeLabel + '): ' + slot.meal.name;
+        const body = slot.meal.prepTime + ' · ' + slot.meal.kcal + ' kcal · ' + slot.meal.protein + 'g protein';
+        fireBrowserNotification(title, body, 'fuel-' + slot.entry.uid);
+      }
+    });
+  }
+
+  function scheduleNotifications() {
+    clearScheduledNotifTimers();
+    if (!state.settings.notificationsEnabled) return;
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+
+    const todayId = getTodayDayId();
+    const startMin = getDayStartMinutes(todayId);
+    if (startMin === null) return;
+
+    const beforeMin = Number(state.settings.notifyBeforeMin) || 0;
+    const nowSec = getNowTotalSeconds();
+    const slots = getTimelineSlots(todayId);
+
+    slots.forEach((slot) => {
+      if (slot.entry.eaten || !slot.meal || slot.targetMin === null) return;
+      const fireSec = (slot.targetMin - beforeMin) * 60;
+      const delayMs = (fireSec - nowSec) * 1000;
+      const key = slot.entry.uid + '@' + slot.targetMin + '-' + beforeMin;
+
+      if (delayMs > 0 && delayMs < 24 * 3600 * 1000 && !wasNotifSent(key)) {
+        const timer = setTimeout(() => {
+          // Re-verify meal is still pending when timer triggers
+          const freshEntry = (state.schedule[todayId] || []).find((x) => x.uid === slot.entry.uid);
+          if (!freshEntry || freshEntry.eaten) return;
+          if (wasNotifSent(key)) return;
+          markNotifSent(key);
+          const title = beforeMin > 0
+            ? 'Om ' + beforeMin + ' min: ' + slot.meal.name
+            : 'Spisetid (' + slot.timeLabel + '): ' + slot.meal.name;
+          const body = slot.meal.prepTime + ' · ' + slot.meal.kcal + ' kcal · ' + slot.meal.protein + 'g protein';
+          fireBrowserNotification(title, body, 'fuel-' + slot.entry.uid);
+        }, delayMs);
+        ui.notifTimers.push(timer);
+      }
+    });
+
+    checkAndFireDueNotifications();
+  }
+
+  async function enableOrToggleNotifications() {
+    if (!('Notification' in window)) {
+      showToast('Notifikationer understøttes ikke i denne browser');
+      return false;
+    }
+
+    if (state.settings.notificationsEnabled) {
+      state.settings.notificationsEnabled = false;
+      clearScheduledNotifTimers();
+      saveState();
+      showToast('Notifikationer slået fra');
+      renderAll();
+      return false;
+    }
+
+    let perm = Notification.permission;
+    if (perm === 'default') {
+      perm = await Notification.requestPermission();
+    }
+
+    if (perm === 'granted') {
+      state.settings.notificationsEnabled = true;
+      saveState();
+      scheduleNotifications();
+      showToast('Notifikationer aktiveret ✓');
+      renderAll();
+      return true;
+    }
+
+    showToast('Tillad notifikationer i browser-indstillingerne');
+    return false;
+  }
+
+  // Export today's meal timeline as .ics calendar reminders (bulletproof Android OS alarm backup)
+  function downloadTodayCalendarICS(dayId) {
+    const slots = getTimelineSlots(dayId).filter((s) => !s.entry.eaten && s.meal && s.targetMin !== null);
+    if (!slots.length) {
+      showToast('Sæt først en starttid for dagen');
+      return;
+    }
+    const now = new Date();
+    const y = now.getFullYear();
+    const mo = pad2(now.getMonth() + 1);
+    const da = pad2(now.getDate());
+    const beforeMin = Number(state.settings.notifyBeforeMin) || 0;
+
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//FUEL//Madplan//DA'
+    ];
+
+    slots.forEach((s) => {
+      const startH = pad2(Math.floor((s.targetMin % 1440) / 60));
+      const startM = pad2(s.targetMin % 60);
+      const endMin = s.targetMin + 20;
+      const endH = pad2(Math.floor((endMin % 1440) / 60));
+      const endM = pad2(endMin % 60);
+
+      lines.push('BEGIN:VEVENT');
+      lines.push('UID:' + s.entry.uid + '@fuel.app');
+      lines.push('DTSTART:' + y + mo + da + 'T' + startH + startM + '00');
+      lines.push('DTEND:' + y + mo + da + 'T' + endH + endM + '00');
+      lines.push('SUMMARY:FUEL: ' + s.meal.name);
+      lines.push('DESCRIPTION:' + s.meal.prepTime + ' (' + s.meal.kcal + ' kcal / ' + s.meal.protein + 'g P)');
+      lines.push('BEGIN:VALARM');
+      lines.push('TRIGGER:-PT' + beforeMin + 'M');
+      lines.push('ACTION:DISPLAY');
+      lines.push('DESCRIPTION:Tid til ' + s.meal.name);
+      lines.push('END:VALARM');
+      lines.push('END:VEVENT');
+    });
+
+    lines.push('END:VCALENDAR');
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'fuel-maaltider-' + getTodayDateKey() + '.ics';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Kalender-påmindelser (.ics) downloadet');
+  }
+
+  /* ---------- Live Countdown Updater (Smooth DOM Patch) ---------- */
+  function patchLiveTimelineDOM() {
+    checkAndFireDueNotifications();
+
+    if (ui.tab !== 'plan') return;
+    if (ui.selectedDay !== getTodayDayId()) return;
+    const card = document.getElementById('live-timeline-card');
+    if (!card) return;
+
+    const info = computeNextMealProgress(ui.selectedDay);
+    if (!info.active) return;
+
+    card.classList.toggle('is-due', info.stateMode === 'due' || info.stateMode === 'soon');
+    card.classList.toggle('is-overdue', info.stateMode === 'overdue');
+
+    const bigEl = document.getElementById('tl-big-time');
+    const kickerEl = document.getElementById('tl-kicker');
+    const pctEl = document.getElementById('tl-ring-pct');
+    const ringFg = document.getElementById('tl-ring-fg');
+    const fillEl = document.getElementById('tl-distance-fill');
+    const thumbEl = document.getElementById('tl-distance-thumb');
+
+    const circ = 144.51;
+    const offset = circ * (1 - info.pct / 100);
+
+    if (ringFg) ringFg.style.strokeDashoffset = offset.toFixed(1);
+    if (pctEl) pctEl.textContent = info.pct + '%';
+    if (fillEl) fillEl.style.width = info.pct + '%';
+    if (thumbEl) thumbEl.style.left = info.pct + '%';
+
+    if (bigEl && kickerEl) {
+      if (info.stateMode === 'overdue') {
+        kickerEl.textContent = 'Spisetid · Over tid';
+        bigEl.textContent = '+' + formatCountdown(info.diffSec) + ' over';
+      } else if (info.stateMode === 'due') {
+        kickerEl.textContent = 'Spisetid nu';
+        bigEl.textContent = 'Tid til at spise!';
+      } else if (info.stateMode === 'soon') {
+        kickerEl.textContent = 'Snart spisetid · Gør klar';
+        bigEl.textContent = 'Om ' + formatCountdown(info.diffSec);
+      } else {
+        kickerEl.textContent = 'Tid til næste måltid';
+        bigEl.textContent = 'Om ' + formatCountdown(info.diffSec);
+      }
+    }
+  }
+
+  function startLiveClock() {
+    if (ui.liveClockTimer) clearInterval(ui.liveClockTimer);
+    ui.liveClockTimer = setInterval(patchLiveTimelineDOM, 1000);
   }
 
   /* ---------- Domain Helpers ---------- */
@@ -319,7 +801,7 @@
   function updateHeaderSubtitle() {
     const sub = document.getElementById('header-subtitle');
     const labels = {
-      plan: 'Næste måltid & dagsplan',
+      plan: 'Timeline (' + formatIntervalLabel(state.settings.mealIntervalHours) + ') & næste måltid',
       rotation: state.meals.length + ' retter i rotationen',
       pantry: state.pantry.filter((p) => p.qty > 0).length + ' af ' + state.pantry.length + ' på lager',
       shopping: state.shopping.filter((s) => !s.checked).length + ' mangler på listen'
@@ -351,15 +833,135 @@
   }
 
   /* =========================================================
-     VIEW 1: PLAN / NEXT UP
+     VIEW 1: PLAN / TIMELINE / NEXT UP
      ========================================================= */
+  function renderTimelineCard(dayId, isToday) {
+    const slots = getTimelineSlots(dayId);
+    if (!slots.length) return '';
+
+    const intervalLabel = formatIntervalLabel(state.settings.mealIntervalHours);
+    const startStr = state.dayTimelines[dayId] || null;
+    const notifOn = Boolean(state.settings.notificationsEnabled && ('Notification' in window) && Notification.permission === 'granted');
+    const bellSvg = notifOn
+      ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>'
+      : '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+    // Horizontal meal rail HTML
+    const nextPending = slots.find((s) => !s.entry.eaten && s.meal) || null;
+    const railHtml = slots.map((s) => {
+      const isEquiv = s.entry.eaten && s.entry.status === 'equivalent';
+      const isEaten = s.entry.eaten && !isEquiv;
+      const isNext = nextPending && nextPending.entry.uid === s.entry.uid;
+      const nodeCls = ['tl-node', isEaten ? 'eaten' : '', isEquiv ? 'equivalent' : '', isNext ? 'next' : ''].filter(Boolean).join(' ');
+      const dotText = isEaten ? '✓' : (isEquiv ? '≈' : String(s.idx + 1));
+      const timeText = s.timeLabel ? s.timeLabel : (s.idx === 0 ? 'Start' : '+' + formatIntervalLabel((Number(state.settings.mealIntervalHours) || 4) * s.idx));
+      const shortName = s.meal ? s.meal.name.split(' ').slice(0, 2).join(' ') : 'Måltid';
+      return (
+        '<div class="' + nodeCls + '">' +
+          '<div class="tl-dot tabular">' + dotText + '</div>' +
+          '<div class="tl-node-time tabular">' + esc(timeText) + '</div>' +
+          '<div class="tl-node-lbl">' + esc(shortName) + '</div>' +
+        '</div>'
+      );
+    }).join('');
+
+    // Case 1: Timeline NOT started yet for this day
+    if (!startStr) {
+      return (
+        '<section class="timeline-card">' +
+          '<div class="tl-empty-row" style="margin-bottom:12px">' +
+            '<div class="tl-empty-info">' +
+              '<h4>Måltids-timeline · ' + esc(intervalLabel) + ' interval</h4>' +
+              '<p>Starter automatisk når du spiser 1. måltid — eller sæt tid nu.</p>' +
+            '</div>' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-open-start-time="1">Sæt tid</button>' +
+          '</div>' +
+          '<div class="tl-rail">' + railHtml + '</div>' +
+        '</section>'
+      );
+    }
+
+    // Case 2: Timeline IS set, and today has a pending meal -> Live Visual Countdown!
+    const info = computeNextMealProgress(dayId);
+    if (isToday && info.active) {
+      const circ = 144.51;
+      const offset = (circ * (1 - info.pct / 100)).toFixed(1);
+      const cardCls = ['timeline-card', (info.stateMode === 'due' || info.stateMode === 'soon') ? 'is-due' : '', info.stateMode === 'overdue' ? 'is-overdue' : ''].filter(Boolean).join(' ');
+
+      let kicker = 'Tid til næste måltid';
+      let bigText = 'Om ' + formatCountdown(info.diffSec);
+      if (info.stateMode === 'overdue') {
+        kicker = 'Spisetid · Over tid';
+        bigText = '+' + formatCountdown(info.diffSec) + ' over';
+      } else if (info.stateMode === 'due') {
+        kicker = 'Spisetid nu';
+        bigText = 'Tid til at spise!';
+      } else if (info.stateMode === 'soon') {
+        kicker = 'Snart spisetid · Gør klar';
+        bigText = 'Om ' + formatCountdown(info.diffSec);
+      }
+
+      return (
+        '<section id="live-timeline-card" class="' + cardCls + '">' +
+          '<div class="tl-top">' +
+            '<div class="tl-countdown-wrap">' +
+              '<div class="tl-ring-box">' +
+                '<svg class="tl-ring-svg" viewBox="0 0 56 56">' +
+                  '<circle class="tl-ring-bg" cx="28" cy="28" r="23"/>' +
+                  '<circle id="tl-ring-fg" class="tl-ring-fg" cx="28" cy="28" r="23" stroke-dasharray="' + circ + '" stroke-dashoffset="' + offset + '"/>' +
+                '</svg>' +
+                '<div id="tl-ring-pct" class="tl-ring-pct tabular">' + info.pct + '%</div>' +
+              '</div>' +
+              '<div class="tl-status-text">' +
+                '<div id="tl-kicker" class="tl-kicker">' + kicker + '</div>' +
+                '<div id="tl-big-time" class="tl-big-time tabular">' + bigText + '</div>' +
+                '<div class="tl-sub tabular">Næste kl. ' + esc(info.nextTimeLabel) + ' · ' + esc(intervalLabel) + ' interval</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tl-controls">' +
+              '<button type="button" class="tl-pill tabular" data-open-start-time="1">Start ' + esc(startStr) + ' ✎</button>' +
+              '<button type="button" class="tl-pill ' + (notifOn ? 'notif-on' : '') + '" data-toggle-notif="1">' + bellSvg + ' ' + (notifOn ? 'Notif til' : 'Notif fra') + '</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="tl-distance-wrap">' +
+            '<div class="tl-distance-labels tabular">' +
+              '<span>' + esc(info.prevTimeLabel) + '</span>' +
+              '<span>Næste: ' + esc(info.nextTimeLabel) + '</span>' +
+            '</div>' +
+            '<div class="tl-distance-track">' +
+              '<div id="tl-distance-fill" class="tl-distance-fill" style="width:' + info.pct + '%"></div>' +
+              '<div id="tl-distance-thumb" class="tl-distance-thumb" style="left:' + info.pct + '%"></div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="tl-rail">' + railHtml + '</div>' +
+        '</section>'
+      );
+    }
+
+    // Case 3: Start time is set, viewing another day OR all meals done today
+    return (
+      '<section class="timeline-card">' +
+        '<div class="tl-empty-row" style="margin-bottom:12px">' +
+          '<div class="tl-empty-info">' +
+            '<h4 class="tabular">Timeline fra kl. ' + esc(startStr) + ' · ' + esc(intervalLabel) + ' interval</h4>' +
+            '<p>' + (nextPending ? 'Næste planlagte måltid kl. ' + esc(nextPending.timeLabel) : 'Alle planlagte måltider er gennemført') + '</p>' +
+          '</div>' +
+          '<button type="button" class="tl-pill tabular" data-open-start-time="1">Rediger ✎</button>' +
+        '</div>' +
+        '<div class="tl-rail">' + railHtml + '</div>' +
+      '</section>'
+    );
+  }
+
   function renderPlan() {
     const container = document.getElementById('view-plan');
     const todayId = getTodayDayId();
+    const isToday = ui.selectedDay === todayId;
     const dayObj = state.days.find((d) => d.id === ui.selectedDay) || state.days[0];
+    const slots = getTimelineSlots(ui.selectedDay);
     const entries = state.schedule[ui.selectedDay] || [];
 
-    // Calculate day macros
+    // Calculate day macros (both 'eaten' and 'equivalent' fill macros!)
     let plannedKcal = 0, plannedP = 0, eatenKcal = 0, eatenP = 0;
     entries.forEach((entry) => {
       const m = getMeal(entry.mealId);
@@ -404,7 +1006,7 @@
         '<div class="macro-header">' +
           '<div class="macro-day-label">' +
             esc(dayObj.full) +
-            (dayObj.id === todayId ? '<span class="today-badge">I dag</span>' : '') +
+            (isToday ? '<span class="today-badge">I dag</span>' : '') +
           '</div>' +
           '<div class="macro-planned-note tabular">Planlagt: ' + plannedKcal.toLocaleString('da-DK') + ' kcal · ' + plannedP + 'g P</div>' +
         '</div>' +
@@ -432,19 +1034,23 @@
         '</div>' +
       '</section>';
 
-    // Find NEXT un-eaten meal
-    const nextEntry = entries.find((e) => !e.eaten && getMeal(e.mealId)) || null;
+    const timelineHtml = renderTimelineCard(ui.selectedDay, isToday);
+
+    // Find NEXT un-eaten meal slot
+    const nextSlot = slots.find((s) => !s.entry.eaten && s.meal) || null;
     let heroHtml = '';
 
-    if (nextEntry) {
-      const meal = getMeal(nextEntry.mealId);
+    if (nextSlot) {
+      const meal = nextSlot.meal;
+      const nextEntry = nextSlot.entry;
       const stock = getMealStockStatus(meal);
       const eqClass = getEquipmentBadgeClass(meal.equipment);
       const stockBadge = stock.ok
         ? '<span class="badge badge-stock-ok">✓ Klar på lager</span>'
-        : '<button type="button" class="badge badge-stock-miss" data-add-missing-meal="' + esc(meal.id) + '" title="Tryk for at tilføje mangler til indkøb">! Mangler ' + stock.missing.length + ' · + Indkøb</button>';
+        : '<button type="button" class="badge badge-stock-miss" data-add-missing-meal="' + esc(meal.id) + '">! Mangler ' + stock.missing.length + ' · + Indkøb</button>';
 
       const ingPills = (meal.ingredients || []).map((ing) => '<span class="ing-pill">' + esc(ing) + '</span>').join('');
+      const nextLabel = nextSlot.timeLabel ? 'Næste · Kl. ' + nextSlot.timeLabel : 'Næste måltid';
 
       heroHtml =
         '<article class="hero-card">' +
@@ -452,7 +1058,7 @@
             renderMealMedia(meal) +
             '<div class="hero-media-overlay"></div>' +
             '<div class="hero-top-badges">' +
-              '<span class="next-tag"><span class="next-dot"></span>Næste måltid</span>' +
+              '<span class="next-tag tabular"><span class="next-dot"></span>' + esc(nextLabel) + '</span>' +
               '<button type="button" class="photo-upload-btn" data-quick-photo="' + esc(meal.id) + '">' +
                 '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>' +
                 (ImageStore.get(meal.id) ? 'Skift foto' : 'Tilføj foto') +
@@ -475,9 +1081,10 @@
             (meal.steps ? '<p class="hero-steps">' + esc(meal.steps) + '</p>' : '') +
             '<div class="hero-actions">' +
               '<button type="button" class="btn btn-primary" data-toggle-eaten="' + esc(nextEntry.uid) + '">' +
-                '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' +
-                'Marker som spist' +
+                '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' +
+                'Spist' +
               '</button>' +
+              '<button type="button" class="btn btn-secondary" data-open-skip="' + esc(nextEntry.uid) + '">Skip</button>' +
               '<button type="button" class="btn btn-secondary" data-swap-entry="' + esc(nextEntry.uid) + '">Skift</button>' +
               '<button type="button" class="btn btn-secondary" data-defer-entry="' + esc(nextEntry.uid) + '" title="Ryk ned i køen">↓</button>' +
             '</div>' +
@@ -503,29 +1110,35 @@
     }
 
     // Queue list HTML
-    const queueHtml = entries.map((entry, idx) => {
-      const meal = getMeal(entry.mealId);
+    const queueHtml = slots.map((slot) => {
+      const entry = slot.entry;
+      const meal = slot.meal;
       if (!meal) return '';
-      const isNext = nextEntry && nextEntry.uid === entry.uid;
+      const isNext = nextSlot && nextSlot.entry.uid === entry.uid;
+      const isEquiv = entry.eaten && entry.status === 'equivalent';
       const stock = getMealStockStatus(meal);
       const rowCls = ['queue-row', entry.eaten ? 'is-eaten' : '', isNext ? 'is-next' : ''].filter(Boolean).join(' ');
+      const circleCls = ['check-circle', entry.eaten ? (isEquiv ? 'equivalent' : 'checked') : ''].filter(Boolean).join(' ');
+
       return (
         '<div class="' + rowCls + '">' +
-          '<button type="button" class="check-circle ' + (entry.eaten ? 'checked' : '') + '" data-toggle-eaten="' + esc(entry.uid) + '" aria-label="Marker spist">' +
-            (entry.eaten ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>' : '') +
+          '<button type="button" class="' + circleCls + '" data-toggle-eaten="' + esc(entry.uid) + '" aria-label="Marker spist">' +
+            (entry.eaten ? (isEquiv ? '<span style="font-size:13px;font-weight:800">≈</span>' : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>') : '') +
           '</button>' +
           '<div class="queue-thumb">' + renderMealMedia(meal) + '</div>' +
           '<div class="queue-info" data-swap-entry="' + esc(entry.uid) + '">' +
             '<div class="queue-name">' + esc(meal.name) + '</div>' +
             '<div class="queue-sub tabular">' +
+              (slot.timeLabel ? '<span class="time-tag">' + esc(slot.timeLabel) + '</span>' : '') +
+              (isEquiv ? '<span class="equiv-pill">Tilsvarende</span>' : '') +
               '<span class="stock-dot ' + (stock.ok ? 'ok' : 'miss') + '"></span>' +
               '<span>' + meal.kcal + ' kcal · ' + meal.protein + 'g P</span>' +
-              '<span>· ' + esc(meal.equipment) + '</span>' +
             '</div>' +
           '</div>' +
           '<div class="queue-controls">' +
-            (idx > 0 ? '<button type="button" class="mini-btn" data-move-entry="' + esc(entry.uid) + '" data-dir="-1" aria-label="Ryk op">↑</button>' : '') +
-            (idx < entries.length - 1 ? '<button type="button" class="mini-btn" data-move-entry="' + esc(entry.uid) + '" data-dir="1" aria-label="Ryk ned">↓</button>' : '') +
+            (!entry.eaten ? '<button type="button" class="mini-btn" data-open-skip="' + esc(entry.uid) + '" title="Skip måltid">⏭</button>' : '') +
+            (slot.idx > 0 ? '<button type="button" class="mini-btn" data-move-entry="' + esc(entry.uid) + '" data-dir="-1" aria-label="Ryk op">↑</button>' : '') +
+            (slot.idx < slots.length - 1 ? '<button type="button" class="mini-btn" data-move-entry="' + esc(entry.uid) + '" data-dir="1" aria-label="Ryk ned">↓</button>' : '') +
             '<button type="button" class="mini-btn del" data-remove-entry="' + esc(entry.uid) + '" aria-label="Fjern">×</button>' +
           '</div>' +
         '</div>'
@@ -535,10 +1148,11 @@
     container.innerHTML =
       '<div class="day-strip">' + dayStripHtml + '</div>' +
       macroCardHtml +
+      timelineHtml +
       heroHtml +
       '<div class="section-head">' +
         '<h3 class="section-title">Dagens måltider (' + entries.length + ')</h3>' +
-        (entries.some((e) => e.eaten)
+        ((entries.some((e) => e.eaten) || state.dayTimelines[ui.selectedDay])
           ? '<button type="button" class="text-action muted" data-reset-day="1">Nulstil dag</button>'
           : '') +
       '</div>' +
@@ -685,7 +1299,7 @@
     container.innerHTML =
       '<div class="total-banner">' +
         '<div style="font-size:13px;font-weight:700" class="tabular">' +
-          '<span style="color:var(--accent)">' + inStockCount + ' på lager</span> · ' +
+          '<span style="color:var(--accent-text)">' + inStockCount + ' på lager</span> · ' +
           '<span style="color:var(--rose)">' + emptyCount + ' tomme</span>' +
         '</div>' +
         '<button type="button" class="btn btn-primary btn-sm" data-new-pantry="1">+ Ny vare</button>' +
@@ -723,8 +1337,6 @@
       const items = state.shopping.filter((s) => (s.store || 'Andet') === store);
       if (!items.length) return;
       const storeSum = items.reduce((sum, s) => sum + (Number(s.price) || 0) * (Number(s.qty) || 1), 0);
-
-      // Sort unchecked first
       const sorted = items.slice().sort((a, b) => Number(a.checked) - Number(b.checked));
 
       const rows = sorted.map((item) => {
@@ -788,7 +1400,7 @@
       (totalItems > 0
         ? '<div class="total-banner">' +
             '<span style="font-size:13px;font-weight:700" class="tabular">' + (totalItems - checkedItems.length) + ' mangler · ' + checkedItems.length + ' i kurv</span>' +
-            '<span style="font-size:13px;font-weight:800;color:var(--accent)" class="tabular">ca. ' + formatKr(totalEstimate) + '</span>' +
+            '<span style="font-size:13px;font-weight:800;color:var(--accent-text)" class="tabular">ca. ' + formatKr(totalEstimate) + '</span>' +
           '</div>'
         : '') +
       (groupsHtml || '<div class="empty-state">Indkøbslisten er tom! Brug <strong>+ Mangler til ugen</strong> hvis du vil tjekke hvad du mangler til madplanen.</div>') +
@@ -826,7 +1438,7 @@
   }
 
   /* =========================================================
-     MODALS (Add/Swap Meal, Meal Editor, Pantry Editor, Settings)
+     MODALS (Skip Meal, Start Time, Picker, Editors, Settings)
      ========================================================= */
   function openModal(title, bodyHtml) {
     const root = document.getElementById('modal-root');
@@ -845,6 +1457,111 @@
     const root = document.getElementById('modal-root');
     root.classList.add('hidden');
     root.innerHTML = '';
+  }
+
+  // Modal: Skip Meal (Spiste du noget tilsvarende?)
+  function openSkipMealModal(entryUid) {
+    const list = state.schedule[ui.selectedDay] || [];
+    const entry = list.find((x) => x.uid === entryUid);
+    if (!entry) return;
+    const meal = getMeal(entry.mealId);
+    if (!meal) return;
+
+    const html =
+      '<div class="skip-meal-preview">' +
+        '<div class="queue-thumb">' + renderMealMedia(meal) + '</div>' +
+        '<div style="min-width:0">' +
+          '<div class="queue-name">' + esc(meal.name) + '</div>' +
+          '<div class="queue-sub tabular">' + meal.kcal + ' kcal · ' + meal.protein + 'g protein</div>' +
+        '</div>' +
+      '</div>' +
+      '<p style="margin:0;font-size:15px;font-weight:700">Spiste du noget tilsvarende i stedet?</p>' +
+      '<button type="button" class="skip-option-card primary" data-skip-confirm="equivalent" data-skip-uid="' + esc(entryUid) + '">' +
+        '<span class="skip-option-title">Ja, spiste noget tilsvarende</span>' +
+        '<span class="skip-option-sub tabular">Fylder makroerne ud (+' + meal.kcal + ' kcal · +' + meal.protein + 'g P) og beholder tiden i din timeline.</span>' +
+      '</button>' +
+      '<button type="button" class="skip-option-card danger" data-skip-confirm="remove" data-skip-uid="' + esc(entryUid) + '">' +
+        '<span class="skip-option-title">Nej, sprang helt over</span>' +
+        '<span class="skip-option-sub">Måltidet forsvinder fra i dag og fylder IKKE makroerne op.</span>' +
+      '</button>' +
+      '<button type="button" class="btn btn-secondary btn-full" data-close-modal="1">Annuller</button>';
+
+    openModal('Spring måltid over', html);
+  }
+
+  // Modal: Set or Edit Day Timeline Start Time
+  function openStartTimeModal() {
+    const dayObj = state.days.find((d) => d.id === ui.selectedDay) || state.days[0];
+    const currentStart = state.dayTimelines[ui.selectedDay] || getNowHHMM();
+    const intervalLabel = formatIntervalLabel(state.settings.mealIntervalHours);
+    const presets = [
+      { lbl: 'Nu (' + getNowHHMM() + ')', val: getNowHHMM() },
+      { lbl: '08:00', val: '08:00' },
+      { lbl: '09:00', val: '09:00' },
+      { lbl: '10:00', val: '10:00' },
+      { lbl: '11:00', val: '11:00' },
+      { lbl: '12:00', val: '12:00' }
+    ];
+
+    const presetHtml = presets.map((p) =>
+      '<button type="button" class="preset-chip tabular" data-time-preset="' + p.val + '">' + p.lbl + '</button>'
+    ).join('');
+
+    const html =
+      '<p style="margin:0;font-size:13px;color:var(--text-muted)">Vælg hvornår 1. måltid på <strong>' + esc(dayObj.full) + '</strong> spises. De efterfølgende måltider placeres automatisk med <strong>' + esc(intervalLabel) + '</strong> mellemrum.</p>' +
+      '<div class="field">' +
+        '<label for="tl-start-input">Tidspunkt for 1. måltid</label>' +
+        '<input type="time" id="tl-start-input" value="' + esc(currentStart) + '" />' +
+      '</div>' +
+      '<div class="preset-row">' + presetHtml + '</div>' +
+      '<div style="display:flex;gap:8px">' +
+        '<button type="button" id="tl-save-start" class="btn btn-primary" style="flex:1">Gem starttid</button>' +
+        (state.dayTimelines[ui.selectedDay] ? '<button type="button" id="tl-clear-start" class="btn btn-danger">Nulstil tid</button>' : '') +
+      '</div>' +
+      (state.dayTimelines[ui.selectedDay]
+        ? '<hr style="border:none;border-top:1px solid var(--border);margin:2px 0" />' +
+          '<button type="button" id="tl-export-ics" class="btn btn-secondary btn-sm btn-full">Eksportér dagens tider til Android Kalender (.ics)</button>'
+        : '');
+
+    openModal('Starttid for ' + dayObj.full, html);
+
+    document.querySelectorAll('[data-time-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const inp = document.getElementById('tl-start-input');
+        if (inp) inp.value = btn.dataset.timePreset;
+      });
+    });
+
+    document.getElementById('tl-save-start').addEventListener('click', () => {
+      const val = document.getElementById('tl-start-input').value;
+      if (!parseHHMM(val)) {
+        showToast('Vælg et gyldigt tidspunkt');
+        return;
+      }
+      state.dayTimelines[ui.selectedDay] = val;
+      saveState();
+      scheduleNotifications();
+      closeModal();
+      showToast('Timeline sat fra kl. ' + val);
+      renderAll();
+    });
+
+    const clearBtn = document.getElementById('tl-clear-start');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        delete state.dayTimelines[ui.selectedDay];
+        saveState();
+        scheduleNotifications();
+        closeModal();
+        showToast('Starttid nulstillet');
+        renderAll();
+      });
+    }
+
+    const icsBtn = document.getElementById('tl-export-ics');
+    if (icsBtn) {
+      icsBtn.addEventListener('click', () => downloadTodayCalendarICS(ui.selectedDay));
+    }
   }
 
   // Modal: Pick a meal from rotation to add to day OR swap an existing slot
@@ -1142,19 +1859,70 @@
     });
   }
 
-  // Modal: Settings, Backup & Android PWA Install
+  // Modal: Settings (Theme, Interval, Notifications, Goals, Backup, Force Update)
   function openSettingsModal() {
+    const themePref = state.settings.theme || 'system';
+    const intervalHrs = Number(state.settings.mealIntervalHours) || 4;
+    const notifOn = Boolean(state.settings.notificationsEnabled && ('Notification' in window) && Notification.permission === 'granted');
+    const beforeMin = Number(state.settings.notifyBeforeMin) || 0;
+
+    const intervalPresets = [2.5, 3, 3.5, 4, 4.5, 5, 6].map((h) =>
+      '<button type="button" class="preset-chip tabular ' + (intervalHrs === h ? 'active' : '') + '" data-interval-preset="' + h + '">' + formatIntervalLabel(h) + '</button>'
+    ).join('');
+
     const html =
+      '<div class="field">' +
+        '<label>Tema (følger systemet som standard)</label>' +
+        '<div class="segmented" id="set-theme-seg">' +
+          '<button type="button" class="seg-btn ' + (themePref === 'system' ? 'active' : '') + '" data-set-theme="system">System</button>' +
+          '<button type="button" class="seg-btn ' + (themePref === 'light' ? 'active' : '') + '" data-set-theme="light">Lys</button>' +
+          '<button type="button" class="seg-btn ' + (themePref === 'dark' ? 'active' : '') + '" data-set-theme="dark">Mørk</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="field">' +
+        '<label for="set-interval">Mellemrum mellem måltider (timer)</label>' +
+        '<div class="preset-row" style="margin-bottom:6px">' + intervalPresets + '</div>' +
+        '<input type="number" id="set-interval" min="1" max="12" step="0.5" value="' + intervalHrs + '" />' +
+      '</div>' +
+
+      '<div class="field">' +
+        '<label>Notifikationer</label>' +
+        '<div class="toggle-row">' +
+          '<div>' +
+            '<div style="font-size:14px;font-weight:700">Måltids-notifikationer</div>' +
+            '<div style="font-size:11px;color:var(--text-muted)">Giver besked når næste måltid nærmer sig</div>' +
+          '</div>' +
+          '<button type="button" id="set-notif-switch" class="switch ' + (notifOn ? 'on' : '') + '" aria-label="Slå notifikationer til/fra"></button>' +
+        '</div>' +
+        '<div class="field-grid-2" style="margin-top:6px">' +
+          '<select id="set-notif-before" class="select-input">' +
+            [
+              [0, 'Præcis til tiden (0 min)'],
+              [5, '5 min før'],
+              [10, '10 min før (airfryer)'],
+              [15, '15 min før'],
+              [30, '30 min før']
+            ].map(([v, lbl]) => '<option value="' + v + '"' + (beforeMin === v ? ' selected' : '') + '>' + lbl + '</option>').join('') +
+          '</select>' +
+          '<button type="button" id="set-test-notif" class="btn btn-secondary btn-sm">Test notifikation</button>' +
+        '</div>' +
+        '<p style="margin:4px 0 0;font-size:11px;color:var(--text-dim);line-height:1.45">Tip på Android: Browser-notifikationer kører bedst når appen har været åben for nylig. Vil du have hårde OS-alarmer selv ved lukket app, kan du eksportere dagens tider (.ics) under "Starttid".</p>' +
+      '</div>' +
+
       '<div class="field-grid-2">' +
         '<div class="field"><label for="set-kcal">Dagligt kcal-mål</label><input type="number" id="set-kcal" value="' + state.settings.kcalTarget + '" /></div>' +
         '<div class="field"><label for="set-prot">Dagligt protein-mål (g)</label><input type="number" id="set-prot" value="' + state.settings.proteinTarget + '" /></div>' +
       '</div>' +
-      '<button type="button" id="set-save-goals" class="btn btn-primary btn-full">Gem mål</button>' +
+      '<button type="button" id="set-save-all" class="btn btn-primary btn-full">Gem indstillinger</button>' +
+
       '<hr style="border:none;border-top:1px solid var(--border);margin:4px 0" />' +
       '<div class="field">' +
-        '<label>Uge-styring</label>' +
-        '<button type="button" id="set-reset-week-checks" class="btn btn-secondary btn-full">Nulstil hele ugens afkrydsning (ny uge)</button>' +
+        '<label>Uge-styring & Opdatering</label>' +
+        '<button type="button" id="set-reset-week-checks" class="btn btn-secondary btn-full">Nulstil ugens afkrydsning & tider (ny uge)</button>' +
+        '<button type="button" id="set-force-update" class="btn btn-secondary btn-full" style="margin-top:6px">Tjek for opdatering / Ryd app-cache</button>' +
       '</div>' +
+
       '<div class="field">' +
         '<label>Backup (gemmer plan, lager, indkøb + uploadede fotos)</label>' +
         '<div class="field-grid-2">' +
@@ -1162,38 +1930,116 @@
           '<button type="button" id="set-import-json" class="btn btn-secondary btn-sm">Importér JSON</button>' +
         '</div>' +
       '</div>' +
+
       '<div class="field">' +
         '<label>Installer på Android (Chrome)</label>' +
-        '<p style="margin:0;font-size:12px;color:var(--text-muted);line-height:1.5">Åbn din GitHub Pages URL i Chrome på Android → tryk på <strong>⋮</strong> (øverst til højre) → <strong>"Tilføj til startskærm"</strong> / <strong>"Installer app"</strong>. Så kører FUEL i fuld skærm og fungerer offline.</p>' +
+        '<p style="margin:0;font-size:12px;color:var(--text-muted);line-height:1.5">Åbn din GitHub Pages URL i Chrome → tryk på <strong>⋮</strong> → <strong>"Tilføj til startskærm"</strong> / <strong>"Installer app"</strong>. Version: <strong>FUEL v2.0</strong>.</p>' +
         (ui.deferredInstallPrompt ? '<button type="button" id="set-trigger-install" class="btn btn-primary btn-sm">Installer nu</button>' : '') +
       '</div>' +
+
       '<hr style="border:none;border-top:1px solid var(--border);margin:4px 0" />' +
       '<button type="button" id="set-factory-reset" class="btn btn-danger btn-full">Nulstil alt til standard-madplan</button>';
 
     openModal('Indstillinger & Backup', html);
 
-    document.getElementById('set-save-goals').addEventListener('click', () => {
+    // Theme segmented control (instant live preview!)
+    document.getElementById('set-theme-seg').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-set-theme]');
+      if (!btn) return;
+      state.settings.theme = btn.dataset.setTheme;
+      saveState();
+      applyTheme();
+      document.querySelectorAll('#set-theme-seg .seg-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.setTheme === state.settings.theme);
+      });
+    });
+
+    // Interval presets
+    document.querySelectorAll('[data-interval-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = Number(btn.dataset.intervalPreset);
+        document.getElementById('set-interval').value = val;
+        document.querySelectorAll('[data-interval-preset]').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    // Notification switch
+    document.getElementById('set-notif-switch').addEventListener('click', async (e) => {
+      const enabled = await enableOrToggleNotifications();
+      e.currentTarget.classList.toggle('on', enabled);
+    });
+
+    // Test notification button
+    document.getElementById('set-test-notif').addEventListener('click', async () => {
+      if (!('Notification' in window)) {
+        showToast('Notifikationer understøttes ikke her');
+        return;
+      }
+      if (Notification.permission === 'default') {
+        await Notification.requestPermission();
+      }
+      if (Notification.permission !== 'granted') {
+        showToast('Tillad notifikationer i browseren først');
+        return;
+      }
+      const ok = await fireBrowserNotification(
+        'FUEL Test-notifikation ⚡',
+        'Perfekt! Du får besked når næste måltid nærmer sig.',
+        'fuel-test'
+      );
+      showToast(ok ? 'Test-notifikation sendt!' : 'Kunne ikke vise notifikation');
+    });
+
+    // Save all settings
+    document.getElementById('set-save-all').addEventListener('click', () => {
       state.settings.kcalTarget = Math.max(1000, Number(document.getElementById('set-kcal').value) || 2900);
       state.settings.proteinTarget = Math.max(50, Number(document.getElementById('set-prot').value) || 160);
+      const iv = Number(document.getElementById('set-interval').value);
+      state.settings.mealIntervalHours = iv >= 1 && iv <= 12 ? iv : 4;
+      state.settings.notifyBeforeMin = Math.max(0, Number(document.getElementById('set-notif-before').value) || 0);
       saveState();
+      scheduleNotifications();
       closeModal();
-      showToast('Daglige mål opdateret');
+      showToast('Indstillinger gemt ✓');
       renderAll();
     });
 
+    // Reset week checks & timelines
     document.getElementById('set-reset-week-checks').addEventListener('click', () => {
       Object.keys(state.schedule).forEach((d) => {
-        state.schedule[d].forEach((entry) => { entry.eaten = false; });
+        state.schedule[d].forEach((entry) => {
+          entry.eaten = false;
+          entry.status = 'pending';
+        });
       });
+      state.dayTimelines = {};
       saveState();
+      scheduleNotifications();
       closeModal();
       showToast('Klar til en ny uge!');
       renderAll();
     });
 
+    // Force PWA cache clear & reload (preserves localStorage + IndexedDB!)
+    document.getElementById('set-force-update').addEventListener('click', async () => {
+      showToast('Henter nyeste version...');
+      try {
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        if (navigator.serviceWorker) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((r) => r.update()));
+        }
+      } catch (e) {}
+      setTimeout(() => window.location.reload(), 350);
+    });
+
+    // Backup export
     document.getElementById('set-export-json').addEventListener('click', () => {
       const payload = {
-        version: 1,
+        version: 2,
         exportedAt: new Date().toISOString(),
         state: state,
         images: ImageStore.memory
@@ -1202,7 +2048,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'fuel-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      a.download = 'fuel-backup-' + getTodayDateKey() + '.json';
       a.click();
       URL.revokeObjectURL(url);
       showToast('Backup downloadet');
@@ -1222,6 +2068,8 @@
       state = clone(window.FUEL_DEFAULTS);
       await ImageStore.clear();
       saveState();
+      applyTheme();
+      scheduleNotifications();
       closeModal();
       showToast('Appen er nulstillet');
       renderAll();
@@ -1243,7 +2091,29 @@
 
     // Header buttons
     document.getElementById('btn-open-settings').addEventListener('click', openSettingsModal);
+    document.getElementById('btn-cycle-theme').addEventListener('click', cycleTheme);
     document.getElementById('btn-install-pwa').addEventListener('click', triggerPwaInstall);
+
+    // Live SW update banner button
+    const applyUpdBtn = document.getElementById('btn-apply-update');
+    if (applyUpdBtn) {
+      applyUpdBtn.addEventListener('click', () => {
+        if (ui.waitingWorker) {
+          ui.waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+        } else {
+          window.location.reload();
+        }
+      });
+    }
+
+    // Check for SW updates & pending notifications whenever user returns to app
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        if (ui.swReg && ui.swReg.update) ui.swReg.update().catch(() => {});
+        scheduleNotifications();
+        patchLiveTimelineDOM();
+      }
+    });
 
     // Quick photo upload from Hero card
     document.getElementById('quick-photo-input').addEventListener('change', async (e) => {
@@ -1273,7 +2143,7 @@
           if (!parsed || !parsed.state || !parsed.state.meals) {
             throw new Error('Ugyldigt format');
           }
-          state = parsed.state;
+          state = migrateState(parsed.state);
           saveState();
           await ImageStore.clear();
           if (parsed.images && typeof parsed.images === 'object') {
@@ -1281,6 +2151,8 @@
               await ImageStore.set(k, v);
             }
           }
+          applyTheme();
+          scheduleNotifications();
           closeModal();
           showToast('Backup gendannet!');
           renderAll();
@@ -1315,15 +2187,75 @@
         return;
       }
 
-      // Toggle eaten
+      // Open start time modal
+      if (e.target.closest('[data-open-start-time]')) {
+        openStartTimeModal();
+        return;
+      }
+
+      // Toggle notifications from timeline pill
+      if (e.target.closest('[data-toggle-notif]')) {
+        enableOrToggleNotifications();
+        return;
+      }
+
+      // Open Skip Meal modal
+      const skipBtn = e.target.closest('[data-open-skip]');
+      if (skipBtn) {
+        openSkipMealModal(skipBtn.dataset.openSkip);
+        return;
+      }
+
+      // Confirm Skip Meal choice (equivalent vs remove)
+      const skipConfirmBtn = e.target.closest('[data-skip-confirm]');
+      if (skipConfirmBtn) {
+        const action = skipConfirmBtn.dataset.skipConfirm;
+        const entryUid = skipConfirmBtn.dataset.skipUid;
+        const list = state.schedule[ui.selectedDay] || [];
+        const idx = list.findIndex((x) => x.uid === entryUid);
+        if (idx >= 0) {
+          if (action === 'equivalent') {
+            list[idx].eaten = true;
+            list[idx].status = 'equivalent';
+            anchorDayTimelineIfNeeded(ui.selectedDay, idx);
+            saveState();
+            scheduleNotifications();
+            closeModal();
+            showToast('Tilsvarende spist — makroer tilføjet ✓');
+            renderAll();
+          } else {
+            list.splice(idx, 1);
+            saveState();
+            scheduleNotifications();
+            closeModal();
+            showToast('Måltid sprunget over (0 kcal tilføjet)');
+            renderAll();
+          }
+        }
+        return;
+      }
+
+      // Toggle eaten (anchors timeline automatically when first meal is eaten!)
       const toggleEatenBtn = e.target.closest('[data-toggle-eaten]');
       if (toggleEatenBtn) {
         const entryUid = toggleEatenBtn.dataset.toggleEaten;
-        const entry = (state.schedule[ui.selectedDay] || []).find((x) => x.uid === entryUid);
-        if (entry) {
+        const list = state.schedule[ui.selectedDay] || [];
+        const idx = list.findIndex((x) => x.uid === entryUid);
+        if (idx >= 0) {
+          const entry = list[idx];
           entry.eaten = !entry.eaten;
-          saveState();
-          showToast(entry.eaten ? 'Markeret som spist ✓' : 'Markeret som uspist');
+          entry.status = entry.eaten ? 'eaten' : 'pending';
+          if (entry.eaten) {
+            const hadTime = getDayStartMinutes(ui.selectedDay) !== null;
+            anchorDayTimelineIfNeeded(ui.selectedDay, idx);
+            saveState();
+            scheduleNotifications();
+            showToast(!hadTime ? 'Spist ✓ · Timeline startet kl. ' + state.dayTimelines[ui.selectedDay] : 'Markeret som spist ✓');
+          } else {
+            saveState();
+            scheduleNotifications();
+            showToast('Markeret som uspist');
+          }
           renderAll();
         }
         return;
@@ -1338,6 +2270,7 @@
           const [moved] = list.splice(idx, 1);
           list.push(moved);
           saveState();
+          scheduleNotifications();
           showToast('Rykket ned i dagens kø');
           renderPlan();
         }
@@ -1356,6 +2289,7 @@
           list[idx] = list[nextIdx];
           list[nextIdx] = temp;
           saveState();
+          scheduleNotifications();
           renderPlan();
         }
         return;
@@ -1366,16 +2300,22 @@
       if (remBtn) {
         state.schedule[ui.selectedDay] = (state.schedule[ui.selectedDay] || []).filter((x) => x.uid !== remBtn.dataset.removeEntry);
         saveState();
+        scheduleNotifications();
         showToast('Fjernet fra dagen');
         renderPlan();
         return;
       }
 
-      // Reset day checks
+      // Reset day checks + timeline start time
       if (e.target.closest('[data-reset-day]')) {
-        (state.schedule[ui.selectedDay] || []).forEach((x) => { x.eaten = false; });
+        (state.schedule[ui.selectedDay] || []).forEach((x) => {
+          x.eaten = false;
+          x.status = 'pending';
+        });
+        delete state.dayTimelines[ui.selectedDay];
         saveState();
-        showToast('Dagens afkrydsning nulstillet');
+        scheduleNotifications();
+        showToast('Dag og timeline nulstillet');
         renderPlan();
         return;
       }
@@ -1404,14 +2344,16 @@
           if (entry) {
             entry.mealId = mealId;
             entry.eaten = false;
+            entry.status = 'pending';
           }
           showToast('Måltid skiftet');
         } else {
           if (!state.schedule[ui.selectedDay]) state.schedule[ui.selectedDay] = [];
-          state.schedule[ui.selectedDay].push({ uid: uid(ui.selectedDay), mealId, eaten: false });
+          state.schedule[ui.selectedDay].push({ uid: uid(ui.selectedDay), mealId, eaten: false, status: 'pending' });
           showToast('Tilføjet til dagen');
         }
         saveState();
+        scheduleNotifications();
         closeModal();
         renderAll();
         return;
@@ -1473,8 +2415,9 @@
         const mealId = confirmAssignBtn.dataset.confirmAssign;
         const dayId = confirmAssignBtn.dataset.day;
         if (!state.schedule[dayId]) state.schedule[dayId] = [];
-        state.schedule[dayId].push({ uid: uid(dayId), mealId, eaten: false });
+        state.schedule[dayId].push({ uid: uid(dayId), mealId, eaten: false, status: 'pending' });
         saveState();
+        scheduleNotifications();
         closeModal();
         const dayObj = state.days.find((d) => d.id === dayId);
         showToast('Tilføjet til ' + (dayObj ? dayObj.full : dayId));
@@ -1653,12 +2596,37 @@
   }
 
   /* =========================================================
-     PWA SERVICE WORKER & ANDROID INSTALL PROMPT
+     PWA SERVICE WORKER, AUTO-UPDATE & ANDROID INSTALL
      ========================================================= */
   function registerPWA() {
     if ('serviceWorker' in navigator) {
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (refreshing) return;
+        refreshing = true;
+        window.location.reload();
+      });
+
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=2').then((reg) => {
+          ui.swReg = reg;
+          if (reg.waiting) {
+            ui.waitingWorker = reg.waiting;
+            document.getElementById('update-banner').classList.remove('hidden');
+          }
+          reg.addEventListener('updatefound', () => {
+            const newWorker = reg.installing;
+            if (!newWorker) return;
+            newWorker.addEventListener('statechange', () => {
+              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                ui.waitingWorker = newWorker;
+                document.getElementById('update-banner').classList.remove('hidden');
+              }
+            });
+          });
+          // Actively check GitHub Pages for a newer sw.js right away
+          reg.update().catch(() => {});
+        }).catch(() => {});
       });
     }
 
@@ -1692,10 +2660,13 @@
 
   /* ---------- Bootstrap ---------- */
   async function init() {
+    applyTheme();
     await ImageStore.init();
     setupEvents();
     registerPWA();
     renderAll();
+    scheduleNotifications();
+    startLiveClock();
   }
 
   init();

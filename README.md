@@ -1,21 +1,16 @@
-# FUEL — Madplan, Rotation & Lager (PWA)
+# FUEL v2 — Madplan, Timeline & Lager (PWA)
 
-En letvægts, offline-først webapp bygget til **GitHub Pages** og **installation på Android (Chrome)**.
+En hurtig, offline-først webapp til **GitHub Pages** og **installation på Android (Chrome)**.
 
-## Funktioner
-- **Plan (Næste måltid):** Viser automatisk dagens næste uafkrydsede måltid øverst med foto, airfryer-/mikroovnstid, ingredienser, lagerstatus og live makro-bar (kcal + protein).
-- **Rotation:** Tilføj, rediger, slet og upload egne billeder til dine retter (billeder komprimeres automatisk og gemmes lokalt i IndexedDB).
-- **På lager:** Hurtige `+`/`−` knapper opdelt i Frost, Køl, Kolonial & Non-food. Tomme varer kan sendes direkte til indkøb med 1 klik.
-- **Mangler / Indkøb:** Opdelt efter butik (REMA 1000 & MENY / Føtex) med prisestimat, automatisk tjek af ugens mangler og 1-kliks "Læg købte varer på lager".
-- **Backup:** Eksportér og importér alt (inkl. fotos) som én JSON-fil under Indstillinger.
+## Nyheder i v2
+- **Dynamisk måltids-timeline:** Starter automatisk ud fra tidspunktet for dit første måltid (eller manuel starttid) og planlægger resten af dagen med dit valgte interval (standard **4 timer**, kan ændres i Indstillinger).
+- **Visuel nedtælling til næste måltid:** Live progress-ring, afstandslinje og horisontal tidslinje med alle dagens måltider.
+- **Notifikationer:** Browser-/PWA-notifikationer (inkl. "10 min før" til airfryeren + test-knap og eksport til Android Kalender `.ics`).
+- **Skip meal-flow:** Vælg om du spiste noget tilsvarende (fylder makroerne op) eller sprang helt over (fjerner måltidet uden at tilføje makroer).
+- **Light & Dark mode:** Følger automatisk systemtemaet (`System`), med hurtigt skift til `Lys` eller `Mørk` i topbaren og under Indstillinger.
+- **Hurtige opdateringer:** Network-first Service Worker (`fuel-pwa-v2`) + opdateringsbanner og "Ryd app-cache"-knap, som bevarer alle dine gemte data og fotos.
 
-## Sådan hoster du på GitHub Pages (2 minutter)
-1. Opret et nyt **Public** repository på GitHub (fx `fuel-madplan`).
-2. Upload alle filerne fra denne mappe (`index.html`, `styles.css`, `app.js`, `data.js`, `manifest.json`, `sw.js`, `icon-192.png`, `icon-512.png`) direkte i roden af repository'et.
-3. Gå til **Settings → Pages** → under *Build and deployment* vælg **Deploy from a branch** → vælg `main` og `/ (root)` → klik **Save**.
-4. Efter ca. 1 minut er appen live på `https://<dit-brugernavn>.github.io/<repo-navn>/`.
-
-## Sådan installerer du på Android
-1. Åbn din GitHub Pages URL i **Chrome** på Android.
-2. Tryk på **Installer**-knappen i toppen af appen (eller tryk på `⋮` i Chrome → **Tilføj til startskærm** / **Installer app**).
-3. Nu ligger **FUEL** som en rigtig app på startskærmen i fuld skærm og virker også offline.
+## Sådan opdaterer du din eksisterende GitHub Pages app
+1. Pak `fuel-madplan-pwa-v2.zip` ud.
+2. Gå ind i dit GitHub-repository → klik **Add file → Upload files** → træk alle 9 filer ind (overskriver de gamle filer) → klik **Commit changes**.
+3. Vent ca. 30–60 sekunder på GitHub Pages build. Åbn appen på telefonen: første eller andet reload henter automatisk v2 (eller tryk på det grønne **Opdater nu**-banner). Dine gemte data og billeder bevares 100%.

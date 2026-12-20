@@ -1,7 +1,7 @@
 {
   "name": "FUEL — Madplan & Lager",
   "short_name": "FUEL",
-  "description": "Hurtig visuel madplan, rotation, lager og indkøbsliste til hverdagen.",
+  "description": "Visuel madplan med måltids-timeline, notifikationer, rotation, lager og indkøbsliste.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -1,12 +1,19 @@
 /* =========================================================
-   FUEL — Default Data (Nuværende Madplan, Rotation & Lager)
+   FUEL v2 — Default Data (Madplan, Timeline, Rotation & Lager)
    ========================================================= */
 
 window.FUEL_DEFAULTS = {
   settings: {
     kcalTarget: 2900,
-    proteinTarget: 160
+    proteinTarget: 160,
+    mealIntervalHours: 4,
+    theme: 'system', // 'system' | 'light' | 'dark'
+    notificationsEnabled: false,
+    notifyBeforeMin: 10
   },
+
+  // Stores start time ("HH:MM") per day once meal 1 is eaten or manually set
+  dayTimelines: {},
 
   days: [
     { id: 'mon', short: 'Man', full: 'Mandag' },
@@ -58,7 +65,6 @@ window.FUEL_DEFAULTS = {
   ],
 
   shopping: [
-    // Pre-loaded with the current weekly shopping list (Onsdag–Søndag)
     { id: 'shop-1', pantryId: 'frikadeller', name: 'REMA Middagsfrikadeller (480 g)', store: 'REMA 1000', qty: 3, unit: 'poser', price: 31.95, checked: false },
     { id: 'shop-2', pantryId: 'nuggets', name: 'REMA Kyllingenuggets (600 g)', store: 'REMA 1000', qty: 1, unit: 'poser', price: 36.95, checked: false },
     { id: 'shop-3', pantryId: 'kyllingekebab', name: 'REMA Forstegt Kyllingekebab (300 g)', store: 'REMA 1000', qty: 1, unit: 'poser', price: 29.95, checked: false },
@@ -257,44 +263,44 @@ window.FUEL_DEFAULTS = {
 
   schedule: {
     mon: [
-      { uid: 'mon-1', mealId: 'skinke-toasts', eaten: false },
-      { uid: 'mon-2', mealId: 'frikadeller-kartoffelsalat', eaten: false },
-      { uid: 'mon-3', mealId: 'koed-lasagne', eaten: false },
-      { uid: 'mon-4', mealId: 'nuggets-snack', eaten: false }
+      { uid: 'mon-1', mealId: 'skinke-toasts', eaten: false, status: 'pending' },
+      { uid: 'mon-2', mealId: 'frikadeller-kartoffelsalat', eaten: false, status: 'pending' },
+      { uid: 'mon-3', mealId: 'koed-lasagne', eaten: false, status: 'pending' },
+      { uid: 'mon-4', mealId: 'nuggets-snack', eaten: false, status: 'pending' }
     ],
     tue: [
-      { uid: 'tue-1', mealId: 'kyllinge-toasts', eaten: false },
-      { uid: 'tue-2', mealId: 'burger-fries', eaten: false },
-      { uid: 'tue-3', mealId: 'panang-torpedo', eaten: false },
-      { uid: 'tue-4', mealId: 'kyllingestrimmel-dip', eaten: false }
+      { uid: 'tue-1', mealId: 'kyllinge-toasts', eaten: false, status: 'pending' },
+      { uid: 'tue-2', mealId: 'burger-fries', eaten: false, status: 'pending' },
+      { uid: 'tue-3', mealId: 'panang-torpedo', eaten: false, status: 'pending' },
+      { uid: 'tue-4', mealId: 'kyllingestrimmel-dip', eaten: false, status: 'pending' }
     ],
     wed: [
-      { uid: 'wed-1', mealId: 'big-americans-texas', eaten: false },
-      { uid: 'wed-2', mealId: 'dobbelt-burger', eaten: false }
+      { uid: 'wed-1', mealId: 'big-americans-texas', eaten: false, status: 'pending' },
+      { uid: 'wed-2', mealId: 'dobbelt-burger', eaten: false, status: 'pending' }
     ],
     thu: [
-      { uid: 'thu-1', mealId: 'kyllinge-toasts', eaten: false },
-      { uid: 'thu-2', mealId: 'frikadeller-kartoffelsalat', eaten: false },
-      { uid: 'thu-3', mealId: 'texmex-nachos', eaten: false },
-      { uid: 'thu-4', mealId: 'nuggets-snack', eaten: false }
+      { uid: 'thu-1', mealId: 'kyllinge-toasts', eaten: false, status: 'pending' },
+      { uid: 'thu-2', mealId: 'frikadeller-kartoffelsalat', eaten: false, status: 'pending' },
+      { uid: 'thu-3', mealId: 'texmex-nachos', eaten: false, status: 'pending' },
+      { uid: 'thu-4', mealId: 'nuggets-snack', eaten: false, status: 'pending' }
     ],
     fri: [
-      { uid: 'fri-1', mealId: 'skinke-toasts', eaten: false },
-      { uid: 'fri-2', mealId: 'frikadeller-kartoffelsalat', eaten: false },
-      { uid: 'fri-3', mealId: 'big-americans-texas', eaten: false },
-      { uid: 'fri-4', mealId: 'kyllingestrimmel-dip', eaten: false }
+      { uid: 'fri-1', mealId: 'skinke-toasts', eaten: false, status: 'pending' },
+      { uid: 'fri-2', mealId: 'frikadeller-kartoffelsalat', eaten: false, status: 'pending' },
+      { uid: 'fri-3', mealId: 'big-americans-texas', eaten: false, status: 'pending' },
+      { uid: 'fri-4', mealId: 'kyllingestrimmel-dip', eaten: false, status: 'pending' }
     ],
     sat: [
-      { uid: 'sat-1', mealId: 'burger-fries', eaten: false },
-      { uid: 'sat-2', mealId: 'panang-torpedo', eaten: false },
-      { uid: 'sat-3', mealId: 'koed-lasagne', eaten: false },
-      { uid: 'sat-4', mealId: 'frikadeller-kartoffelsalat', eaten: false }
+      { uid: 'sat-1', mealId: 'burger-fries', eaten: false, status: 'pending' },
+      { uid: 'sat-2', mealId: 'panang-torpedo', eaten: false, status: 'pending' },
+      { uid: 'sat-3', mealId: 'koed-lasagne', eaten: false, status: 'pending' },
+      { uid: 'sat-4', mealId: 'frikadeller-kartoffelsalat', eaten: false, status: 'pending' }
     ],
     sun: [
-      { uid: 'sun-1', mealId: 'skinke-toasts', eaten: false },
-      { uid: 'sun-2', mealId: 'texmex-nachos', eaten: false },
-      { uid: 'sun-3', mealId: 'nuggets-fries', eaten: false },
-      { uid: 'sun-4', mealId: 'frikadeller-kartoffelsalat', eaten: false }
+      { uid: 'sun-1', mealId: 'skinke-toasts', eaten: false, status: 'pending' },
+      { uid: 'sun-2', mealId: 'texmex-nachos', eaten: false, status: 'pending' },
+      { uid: 'sun-3', mealId: 'nuggets-fries', eaten: false, status: 'pending' },
+      { uid: 'sun-4', mealId: 'frikadeller-kartoffelsalat', eaten: false, status: 'pending' }
     ]
   }
 };
