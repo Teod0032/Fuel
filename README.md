@@ -1,16 +1,15 @@
-# FUEL v2 — Madplan, Timeline & Lager (PWA)
+# FUEL v3 — Enkel 3-Meal Madplan (PWA)
 
-En hurtig, offline-først webapp til **GitHub Pages** og **installation på Android (Chrome)**.
+## Nyheder i v3
+- **3 måltider om dagen:** Hver dag (man–søn) rammer **2.840–3.000 kcal** og **153–176 g protein** i 3 solide måltider (snit: 2.934 kcal / 163 g protein).
+- **Vågen-før-første-meal flow:** Tryk **"Jeg er vågen nu"** om morgenen → 1. måltid planlægges automatisk **2 timer senere** (kan ændres i Indstillinger), og måltid 2 og 3 med dit valgte interval (standard 4 timer).
+- **Fiksede notifikationer:**
+  - Rettet async toggle-fejl og Android Chrome `ServiceWorkerRegistration.showNotification()`-levering.
+  - Drift-sikker 10-sekunders tjekker + Service Worker-synkronisering + handlingsknap (*"✓ Marker spist"*) direkte på notifikationen.
+  - Valgfri **ntfy.sh**-integration i Indstillinger for 100% garanterede baggrunds-push på Android (selv når Chrome er helt lukket), samt `.ics`-eksport til kalender.
+- **Forsimplet, roligt UI:** Ét samlet kort til nedtælling, tidslinje og makroer, fokuseret "Næste måltid"-kort og ryddelig 3-måltiders liste med `⋯`-menu.
 
-## Nyheder i v2
-- **Dynamisk måltids-timeline:** Starter automatisk ud fra tidspunktet for dit første måltid (eller manuel starttid) og planlægger resten af dagen med dit valgte interval (standard **4 timer**, kan ændres i Indstillinger).
-- **Visuel nedtælling til næste måltid:** Live progress-ring, afstandslinje og horisontal tidslinje med alle dagens måltider.
-- **Notifikationer:** Browser-/PWA-notifikationer (inkl. "10 min før" til airfryeren + test-knap og eksport til Android Kalender `.ics`).
-- **Skip meal-flow:** Vælg om du spiste noget tilsvarende (fylder makroerne op) eller sprang helt over (fjerner måltidet uden at tilføje makroer).
-- **Light & Dark mode:** Følger automatisk systemtemaet (`System`), med hurtigt skift til `Lys` eller `Mørk` i topbaren og under Indstillinger.
-- **Hurtige opdateringer:** Network-first Service Worker (`fuel-pwa-v2`) + opdateringsbanner og "Ryd app-cache"-knap, som bevarer alle dine gemte data og fotos.
-
-## Sådan opdaterer du din eksisterende GitHub Pages app
-1. Pak `fuel-madplan-pwa-v2.zip` ud.
-2. Gå ind i dit GitHub-repository → klik **Add file → Upload files** → træk alle 9 filer ind (overskriver de gamle filer) → klik **Commit changes**.
-3. Vent ca. 30–60 sekunder på GitHub Pages build. Åbn appen på telefonen: første eller andet reload henter automatisk v2 (eller tryk på det grønne **Opdater nu**-banner). Dine gemte data og billeder bevares 100%.
+## Opdatering på GitHub Pages
+1. Pak `fuel-madplan-pwa-v3.zip` ud.
+2. Upload alle 9 filer til dit GitHub-repository (overskriv de gamle) → **Commit changes**.
+3. Vent 30–60 sek. og åbn appen på telefonen → tryk **Opdater nu** i banneret (eller *Indstillinger → Opdater app-cache*). Dine lagerantal og uploadede billeder bevares automatisk.

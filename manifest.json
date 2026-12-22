@@ -1,7 +1,7 @@
 {
-  "name": "FUEL — Madplan & Lager",
+  "name": "FUEL — 3-Meal Madplan",
   "short_name": "FUEL",
-  "description": "Visuel madplan med måltids-timeline, notifikationer, rotation, lager og indkøbsliste.",
+  "description": "Enkel 3-måltiders madplan med timeline, notifikationer, lager og indkøb.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
