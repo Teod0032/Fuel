@@ -1,15 +1,11 @@
-# FUEL v3 — Enkel 3-Meal Madplan (PWA)
+# FUEL v4 — Dynamisk pr. 100g Makro- & Auto-Skalerings App (PWA)
 
-## Nyheder i v3
-- **3 måltider om dagen:** Hver dag (man–søn) rammer **2.840–3.000 kcal** og **153–176 g protein** i 3 solide måltider (snit: 2.934 kcal / 163 g protein).
-- **Vågen-før-første-meal flow:** Tryk **"Jeg er vågen nu"** om morgenen → 1. måltid planlægges automatisk **2 timer senere** (kan ændres i Indstillinger), og måltid 2 og 3 med dit valgte interval (standard 4 timer).
-- **Fiksede notifikationer:**
-  - Rettet async toggle-fejl og Android Chrome `ServiceWorkerRegistration.showNotification()`-levering.
-  - Drift-sikker 10-sekunders tjekker + Service Worker-synkronisering + handlingsknap (*"✓ Marker spist"*) direkte på notifikationen.
-  - Valgfri **ntfy.sh**-integration i Indstillinger for 100% garanterede baggrunds-push på Android (selv når Chrome er helt lukket), samt `.ics`-eksport til kalender.
-- **Forsimplet, roligt UI:** Ét samlet kort til nedtælling, tidslinje og makroer, fokuseret "Næste måltid"-kort og ryddelig 3-måltiders liste med `⋯`-menu.
+## Nyheder i v4
+- **Pr. 100g ingrediens-database:** Alle 23 madvarer i *På lager* har præcise makroer pr. 100 g (`kcal`, `protein`, `kulhydrat`, `fedt`), som du også selv kan redigere eller udvide.
+- **Dynamisk auto-skalering (~1.300 kcal pr. meal):** Standardmålet er **3.900 kcal / 180 g protein fordelt på 3 måltider** (~1.300 kcal og 58–82 g protein pr. måltid). Ændrer du dagsmål eller antal måltider i *Indstillinger*, genberegner appen automatisk de nøjagtige gram for hver ingrediens i alle retter.
+- **Opret nye retter & egne madvarer med makroer:** I *Ny ret / Rediger ret* sammensætter du ingredienser i gram (med lås `🔒` på faste ting som en hel pizza) og kan oprette nye madvarer direkte (enten **pr. 100 g** eller **for hel pakke/ret**). Appen husker dem permanent i databasen og bruger dem logisk i auto-skaleringen.
 
 ## Opdatering på GitHub Pages
-1. Pak `fuel-madplan-pwa-v3.zip` ud.
+1. Pak `fuel-madplan-pwa-v4.zip` ud.
 2. Upload alle 9 filer til dit GitHub-repository (overskriv de gamle) → **Commit changes**.
-3. Vent 30–60 sek. og åbn appen på telefonen → tryk **Opdater nu** i banneret (eller *Indstillinger → Opdater app-cache*). Dine lagerantal og uploadede billeder bevares automatisk.
+3. Vent 30–60 sek. og åbn appen → tryk **Opdater nu** i banneret (eller *Indstillinger → Opdater app-cache*).

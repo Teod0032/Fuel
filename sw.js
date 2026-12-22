@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fuel-pwa-v3';
+const CACHE_NAME = 'fuel-pwa-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -28,7 +28,6 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Network-first for HTML/CSS/JS so GitHub Pages updates appear immediately
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
@@ -107,7 +106,6 @@ self.addEventListener('message', (event) => {
       const delay = Number(item.fireAtMs) - now;
       if (delay <= 0 || delay > 24 * 3600 * 1000) return;
 
-      // Try native Notification Triggers API if available in Chrome
       if ('TimestampTrigger' in self) {
         try {
           self.registration.showNotification(item.title, {
@@ -123,7 +121,6 @@ self.addEventListener('message', (event) => {
         } catch (e) {}
       }
 
-      // Fallback SW timer (complements page heartbeat)
       const timerId = setTimeout(() => {
         self.registration.showNotification(item.title, {
           body: item.body,
@@ -145,7 +142,6 @@ self.addEventListener('message', (event) => {
   }
 });
 
-// Handle tapping notification or its "Marker spist" action button
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const payload = event.notification.data || {};

@@ -1,7 +1,7 @@
 {
   "name": "FUEL — 3-Meal Madplan",
   "short_name": "FUEL",
-  "description": "Enkel 3-måltiders madplan med timeline, notifikationer, lager og indkøb.",
+  "description": "Dynamisk 3-måltiders madplan med pr. 100g makro-motor, auto-skalering, timeline og lager.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

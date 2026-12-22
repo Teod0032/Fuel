@@ -7,15 +7,15 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="description" content="FUEL — Enkel 3-måltiders madplan med timeline, notifikationer, lager og indkøb." />
+  <meta name="description" content="FUEL — Dynamisk 3-måltiders madplan med pr. 100g makro-motor og auto-skalering." />
   <title>FUEL — 3-Meal Madplan</title>
-  <link rel="manifest" href="./manifest.json?v=3" />
+  <link rel="manifest" href="./manifest.json?v=4" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <script>
     (function () {
       try {
-        var raw = localStorage.getItem('fuel_app_state_v3') || localStorage.getItem('fuel_app_state_v1');
+        var raw = localStorage.getItem('fuel_app_state_v4') || localStorage.getItem('fuel_app_state_v3') || localStorage.getItem('fuel_app_state_v1');
         var pref = 'system';
         if (raw) {
           var s = JSON.parse(raw);
@@ -29,7 +29,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="./styles.css?v=3" />
+  <link rel="stylesheet" href="./styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -96,7 +96,7 @@
   <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="./data.js?v=3"></script>
-  <script src="./app.js?v=3"></script>
+  <script src="./data.js?v=4"></script>
+  <script src="./app.js?v=4"></script>
 </body>
 </html>
